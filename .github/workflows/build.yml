@@ -25,4 +25,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: mon-launcher-apk
-          path: app/build/outputs/apk/debug/*.apk￼Enter
+          path: app/build/outputs/apk/debug/*.apk
