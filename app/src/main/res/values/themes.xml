@@ -2,4 +2,4 @@
     <style name="Theme.Launcher" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>
     </style>
-</resources>￼Enter
+</resources>
