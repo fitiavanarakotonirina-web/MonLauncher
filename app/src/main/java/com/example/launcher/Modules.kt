@@ -1,0 +1,38 @@
+package com.example.launcher
+
+import android.content.Context
+import android.content.SharedPreferences
+
+data class ModuleDef(
+    val id: String,
+    val title: String,
+    val desc: String,
+    val available: Boolean
+)
+
+object Modules {
+    val all = listOf(
+        ModuleDef("tabs", "Accueil à onglets", "Onglets d'apps sur l'écran d'accueil", true),
+        ModuleDef("float", "Bouton flottant", "Panneau rapide par-dessus toutes les apps", true),
+        ModuleDef("game", "Mode jeu", "Ne pas déranger, luminosité, rotation", false),
+        ModuleDef("clean", "Nettoyage (Shizuku)", "Arrêt des apps en arrière-plan", false),
+        ModuleDef("shortcuts", "Raccourcis de réglages", "Lampe, luminosité, rotation, données", false),
+        ModuleDef("player", "Lecteur de fichiers", "Audio et vidéo en arrière-plan", false),
+        ModuleDef("monitor", "Surveillance", "RAM, stockage, apps gourmandes", false)
+    )
+
+    fun isOn(p: SharedPreferences, id: String): Boolean =
+        p.getBoolean("mod_$id", id == "tabs")
+
+    fun set(p: SharedPreferences, id: String, on: Boolean) {
+        p.edit().putBoolean("mod_$id", on).apply()
+    }
+}
+
+val ACCENT_LIST = listOf(
+    0xFF7C9CFFL, 0xFFB388FFL, 0xFFFF7EB6L,
+    0xFF6EE7A8L, 0xFFFFB066L, 0xFFFF6B6BL
+)
+
+fun prefs(c: Context): SharedPreferences =
+    c.getSharedPreferences("launcher", Context.MODE_PRIVATE)
