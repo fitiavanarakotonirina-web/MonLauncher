@@ -1,6 +1,7 @@
 package com.example.launcher
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -183,6 +185,8 @@ class Cfg(private val p: SharedPreferences) {
     var cols by mutableStateOf(p.getInt("cols", 4))
     var accentIdx by mutableStateOf(p.getInt("accent", 0))
     var clock by mutableStateOf(p.getBoolean("clock", true))
+    var light by mutableStateOf(p.getBoolean("light", false))
+    var tabsBottom by mutableStateOf(p.getBoolean("tabsBottom", true))
     var active by mutableStateOf(p.getInt("activeTab", 0))
     var tabs by mutableStateOf(loadTabs(p))
     var hidden by mutableStateOf((p.getStringSet("hidden", emptySet<String>()) ?: emptySet<String>()).toSet())
@@ -192,6 +196,7 @@ class Cfg(private val p: SharedPreferences) {
 
     fun reloadMods() {
         Modules.all.forEach { mods[it.id] = Modules.isOn(p, it.id) }
+        light = p.getBoolean("light", false)
     }
 
     fun setMod(id: String, on: Boolean) {
@@ -206,6 +211,8 @@ class Cfg(private val p: SharedPreferences) {
             .putInt("cols", cols)
             .putInt("accent", accentIdx)
             .putBoolean("clock", clock)
+            .putBoolean("light", light)
+            .putBoolean("tabsBottom", tabsBottom)
             .putInt("activeTab", active)
             .putString("tabs_json", tabsJson(tabs))
             .putStringSet("hidden", hidden)
@@ -337,6 +344,59 @@ private fun SwitchRow(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+private fun TabBar(
+    tabs: List<HomeTab>,
+    activeIdx: Int,
+    onHome: Color,
+    accent: Color,
+    onSelect: (Int) -> Unit,
+    onMenu: (String) -> Unit,
+    onAdd: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        tabs.forEachIndexed { i, t ->
+            val sel = i == activeIdx
+            Column(
+                Modifier
+                    .combinedClickable(
+                        onClick = { onSelect(i) },
+                        onLongClick = { onMenu(t.id) }
+                    )
+                    .padding(horizontal = 10.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    t.name,
+                    color = if (sel) onHome else onHome.copy(alpha = 0.5f),
+                    fontSize = 12.sp,
+                    maxLines = 1
+                )
+                Spacer(Modifier.size(4.dp))
+                Box(
+                    Modifier
+                        .size(4.dp)
+                        .clip(CircleShape)
+                        .background(if (sel) accent else Color.Transparent)
+                )
+            }
+        }
+        Box(
+            Modifier
+                .clickable(onClick = onAdd)
+                .padding(horizontal = 10.dp, vertical = 14.dp)
+        ) {
+            Text("＋", color = onHome.copy(alpha = 0.5f), fontSize = 14.sp)
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 fun LauncherApp() {
     val ctx = LocalContext.current
     val p = remember { prefs(ctx) }
@@ -362,6 +422,7 @@ fun LauncherApp() {
     var drag by remember { mutableStateOf(0f) }
     var fSize by remember { mutableStateOf(p.getFloat("float_size", 44f)) }
     var fAlpha by remember { mutableStateOf(p.getFloat("float_alpha", 0.85f)) }
+    var askLight by remember { mutableStateOf(false) }
 
     val overlayOk = remember(tick, dash) { Settings.canDrawOverlays(ctx) }
 
@@ -375,6 +436,19 @@ fun LauncherApp() {
         apps = loadApps(ctx)
     }
 
+    LaunchedEffect(Unit) {
+        if (!p.getBoolean("light_asked", false)) {
+            val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val mi = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            if (am.isLowRamDevice || mi.totalMem < 3L * 1024L * 1024L * 1024L) {
+                askLight = true
+            } else {
+                p.edit().putBoolean("light_asked", true).apply()
+            }
+        }
+    }
+
     LaunchedEffect(tick, cfg.clock) {
         if (cfg.clock) {
             while (true) {
@@ -384,8 +458,8 @@ fun LauncherApp() {
         }
     }
 
-    LaunchedEffect(tab.id, tab.bg, bgVersion, tabsOn) {
-        bgImage = if (tabsOn && tab.bg == "img") loadBg(ctx, tab.id) else null
+    LaunchedEffect(tab.id, tab.bg, bgVersion, tabsOn, cfg.light) {
+        bgImage = if (tabsOn && tab.bg == "img" && !cfg.light) loadBg(ctx, tab.id) else null
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -483,7 +557,21 @@ fun LauncherApp() {
         bgVersion++
     }
 
+    fun setLight(on: Boolean) {
+        cfg.light = on
+        cfg.save()
+        if (on) {
+            cfg.setMod("float", false)
+            FloatService.sync(ctx)
+        }
+        bgVersion++
+    }
+
     fun setModule(id: String, on: Boolean) {
+        if (id == "float" && on && cfg.light) {
+            Toast.makeText(ctx, "Indisponible en mode léger", Toast.LENGTH_SHORT).show()
+            return
+        }
         cfg.setMod(id, on)
         if (id == "float") {
             if (on) {
@@ -534,6 +622,8 @@ fun LauncherApp() {
                 .replaceFirstChar { it.uppercase() }
             val tabApps =
                 if (apps.isEmpty()) tab.apps else tab.apps.filter { pkg -> apps.any { it.pkg == pkg } }
+            val tabsTop = tabsOn && !cfg.tabsBottom
+            val tabsBottomOn = tabsOn && cfg.tabsBottom
 
             Column(
                 Modifier
@@ -547,106 +637,94 @@ fun LauncherApp() {
                 ) {
                     if (cfg.clock) {
                         Column(Modifier.weight(1f)) {
-                            Text(time, color = onHome, fontSize = 40.sp, fontWeight = FontWeight.Light)
-                            Text(date, color = onHome.copy(alpha = 0.7f), fontSize = 14.sp)
+                            Text(time, color = onHome, fontSize = 34.sp, fontWeight = FontWeight.Light)
+                            Text(date, color = onHome.copy(alpha = 0.6f), fontSize = 13.sp)
                         }
                     } else {
                         Spacer(Modifier.weight(1f))
                     }
-                    RoundBtn("⚙", onHome.copy(alpha = 0.12f), onHome) { dash = true }
+                    RoundBtn("⚙", onHome.copy(alpha = 0.08f), onHome.copy(alpha = 0.7f)) { dash = true }
                 }
 
-                if (tabsOn) {
-                    Spacer(Modifier.size(12.dp))
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        tabs.forEachIndexed { i, t ->
-                            val sel = i == activeIdx
-                            Box(
-                                Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(if (sel) accent else onHome.copy(alpha = 0.12f))
-                                    .combinedClickable(
-                                        onClick = {
-                                            cfg.active = i
-                                            cfg.save()
-                                        },
-                                        onLongClick = { menuTab = t.id }
-                                    )
-                                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                            ) {
-                                Text(
-                                    t.name,
-                                    color = if (sel) Color.White else onHome,
-                                    fontSize = 14.sp,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(onHome.copy(alpha = 0.12f))
-                                .clickable {
-                                    nameText = ""
-                                    nameTarget = ""
-                                }
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
-                        ) {
-                            Text("＋", color = onHome, fontSize = 14.sp)
-                        }
-                    }
-                    Spacer(Modifier.size(12.dp))
+                if (tabsTop) {
+                    Spacer(Modifier.size(8.dp))
+                    TabBar(
+                        tabs = tabs,
+                        activeIdx = activeIdx,
+                        onHome = onHome,
+                        accent = accent,
+                        onSelect = {
+                            cfg.active = it
+                            cfg.save()
+                        },
+                        onMenu = { menuTab = it },
+                        onAdd = {
+                            nameText = ""
+                            nameTarget = ""
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Box(
+                        Modifier.fillMaxWidth().height(1.dp).background(onHome.copy(alpha = 0.08f))
+                    )
+                }
 
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(cfg.cols),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        items(tabApps, key = { it }) { pkg ->
-                            Box(
-                                Modifier.padding(vertical = 10.dp).fillMaxWidth(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                AppIcon(
-                                    pkg, cfg.iconDp.dp,
-                                    Modifier.combinedClickable(
-                                        onClick = { openApp(ctx, pkg) },
-                                        onLongClick = {
-                                            val name = apps.find { it.pkg == pkg }?.label ?: pkg
-                                            Toast.makeText(ctx, name, Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
-                                )
-                            }
-                        }
-                        item {
-                            Box(
-                                Modifier.padding(vertical = 10.dp).fillMaxWidth(),
-                                contentAlignment = Alignment.Center
-                            ) {
+                Spacer(Modifier.size(10.dp))
+
+                Box(Modifier.weight(1f)) {
+                    if (tabsOn) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(cfg.cols),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(tabApps, key = { it }) { pkg ->
                                 Box(
-                                    Modifier
-                                        .size(cfg.iconDp.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(onHome.copy(alpha = 0.12f))
-                                        .clickable {
-                                            pickQuery = ""
-                                            pickTab = tab.id
-                                        },
+                                    Modifier.padding(vertical = 10.dp).fillMaxWidth(),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text("＋", color = onHome, fontSize = 22.sp)
+                                    AppIcon(
+                                        pkg, cfg.iconDp.dp,
+                                        Modifier.combinedClickable(
+                                            onClick = { openApp(ctx, pkg) },
+                                            onLongClick = {
+                                                val name = apps.find { it.pkg == pkg }?.label ?: pkg
+                                                Toast.makeText(ctx, name, Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    )
+                                }
+                            }
+                            item {
+                                Box(
+                                    Modifier.padding(vertical = 10.dp).fillMaxWidth(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(cfg.iconDp.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(onHome.copy(alpha = 0.08f))
+                                            .clickable {
+                                                pickQuery = ""
+                                                pickTab = tab.id
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("＋", color = onHome.copy(alpha = 0.6f), fontSize = 22.sp)
+                                    }
                                 }
                             }
                         }
                     }
-                } else {
-                    Spacer(Modifier.weight(1f))
                 }
 
-                Box(
+                if (tabsBottomOn) {
+                    Box(
+                        Modifier.fillMaxWidth().height(1.dp).background(onHome.copy(alpha = 0.08f))
+                    )
+                }
+
+                Row(
                     Modifier
                         .fillMaxWidth()
                         .pointerInput(Unit) {
@@ -656,18 +734,37 @@ fun LauncherApp() {
                                 onVerticalDrag = { _, dy -> drag += dy }
                             )
                         }
-                        .padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center
+                        .padding(bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(onHome.copy(alpha = 0.12f))
-                            .clickable { drawer = true }
-                            .padding(horizontal = 22.dp, vertical = 12.dp)
-                    ) {
-                        Text("⌃  Applications", color = onHome.copy(alpha = 0.8f), fontSize = 15.sp)
+                    if (tabsBottomOn) {
+                        TabBar(
+                            tabs = tabs,
+                            activeIdx = activeIdx,
+                            onHome = onHome,
+                            accent = accent,
+                            onSelect = {
+                                cfg.active = it
+                                cfg.save()
+                            },
+                            onMenu = { menuTab = it },
+                            onAdd = {
+                                nameText = ""
+                                nameTarget = ""
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
                     }
+                    Text(
+                        "⌃",
+                        color = onHome.copy(alpha = 0.6f),
+                        fontSize = 22.sp,
+                        modifier = Modifier
+                            .clickable { drawer = true }
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
                 }
             }
         }
@@ -831,16 +928,18 @@ fun LauncherApp() {
                 item { SectionTitle("Modules", sub) }
                 items(Modules.all, key = { it.id }) { m ->
                     val on = cfg.mods[m.id] == true
-                    val needPerm = m.id == "float" && on && !overlayOk
+                    val blocked = m.id == "float" && cfg.light
+                    val needPerm = m.id == "float" && on && !overlayOk && !blocked
                     val status = when {
                         !m.available -> "Bientôt"
+                        blocked -> "Indisponible en mode léger"
                         needPerm -> "Autorisation requise"
                         on -> "Actif"
                         else -> "Désactivé"
                     }
                     val statusColor = when {
                         needPerm -> Color(0xFFFFB066)
-                        on && m.available -> accent
+                        on && m.available && !blocked -> accent
                         else -> sub
                     }
                     Row(
@@ -856,11 +955,14 @@ fun LauncherApp() {
                         Column(Modifier.weight(1f)) {
                             Text(m.title, color = if (m.available) text else sub, fontSize = 16.sp)
                             Text(m.desc, color = sub, fontSize = 12.sp)
+                            if (m.warn != null) {
+                                Text(m.warn, color = sub, fontSize = 11.sp)
+                            }
                             Text(status, color = statusColor, fontSize = 12.sp)
                         }
                         Switch(
-                            checked = on && m.available,
-                            enabled = m.available,
+                            checked = on && m.available && !blocked,
+                            enabled = m.available && !blocked,
                             onCheckedChange = { v -> setModule(m.id, v) },
                             colors = SwitchDefaults.colors(
                                 checkedTrackColor = accent,
@@ -870,7 +972,7 @@ fun LauncherApp() {
                     }
                 }
 
-                if (cfg.mods["float"] == true) {
+                if (cfg.mods["float"] == true && !cfg.light) {
                     item { SectionTitle("Bouton flottant", sub) }
                     item {
                         Column {
@@ -905,10 +1007,35 @@ fun LauncherApp() {
                     }
                 }
 
+                item { SectionTitle("Panneau rapide", sub) }
+                item {
+                    Text(
+                        "Pour ouvrir le panneau depuis n'importe quelle app : tire le panneau de réglages rapides, touche le crayon d'édition, puis glisse la tuile « Mon Launcher » dans la liste active.",
+                        color = sub, fontSize = 13.sp
+                    )
+                }
+
+                item { SectionTitle("Performance", sub) }
+                item {
+                    SwitchRow("Mode léger", cfg.light, { setLight(it) }, text, accent)
+                }
+                item {
+                    Text(
+                        "Coupe le bouton flottant et les images de fond. Recommandé sur les téléphones à faible mémoire.",
+                        color = sub, fontSize = 12.sp
+                    )
+                }
+
                 item { SectionTitle("Apparence", sub) }
                 item {
                     SwitchRow("Thème sombre", cfg.dark, {
                         cfg.dark = it
+                        cfg.save()
+                    }, text, accent)
+                }
+                item {
+                    SwitchRow("Onglets en bas", cfg.tabsBottom, {
+                        cfg.tabsBottom = it
                         cfg.save()
                     }, text, accent)
                 }
@@ -1109,10 +1236,18 @@ fun LauncherApp() {
                                 )
                             }
                         }
-                        MenuItem("Choisir une image", text) {
-                            pendingBg = bt.id
-                            bgTab = null
-                            picker.launch("image/*")
+                        if (cfg.light) {
+                            Text(
+                                "Mode léger : les images de fond sont désactivées.",
+                                color = sub, fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 10.dp)
+                            )
+                        } else {
+                            MenuItem("Choisir une image", text) {
+                                pendingBg = bt.id
+                                bgTab = null
+                                picker.launch("image/*")
+                            }
                         }
                         MenuItem("Fond par défaut", text) {
                             setBg(bt.id, "")
@@ -1126,7 +1261,7 @@ fun LauncherApp() {
             )
         }
 
-        // ----de------ AJOUTER UNE APP A UN ONGLET ----------
+        // ---------- AJOUTER UNE APP A UN ONGLET ----------
         addTo?.let { app ->
             AlertDialog(
                 onDismissRequest = { addTo = null },
@@ -1144,6 +1279,37 @@ fun LauncherApp() {
                 },
                 confirmButton = {
                     TextButton(onClick = { addTo = null }) { Text("OK", color = accent) }
+                }
+            )
+        }
+
+        // ---------- PROPOSITION MODE LEGER ----------
+        if (askLight) {
+            AlertDialog(
+                onDismissRequest = {
+                    p.edit().putBoolean("light_asked", true).apply()
+                    askLight = false
+                },
+                containerColor = surface,
+                title = { Text("Mode léger ?", color = text) },
+                text = {
+                    Text(
+                        "Ce téléphone semble avoir peu de mémoire. Le mode léger coupe le bouton flottant et les images de fond pour économiser les ressources. Tu peux le changer à tout moment dans le tableau de bord.",
+                        color = sub, fontSize = 14.sp
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        setLight(true)
+                        p.edit().putBoolean("light_asked", true).apply()
+                        askLight = false
+                    }) { Text("Activer", color = accent) }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        p.edit().putBoolean("light_asked", true).apply()
+                        askLight = false
+                    }) { Text("Plus tard", color = sub) }
                 }
             )
         }
