@@ -7,13 +7,17 @@ data class ModuleDef(
     val id: String,
     val title: String,
     val desc: String,
-    val available: Boolean
+    val available: Boolean,
+    val warn: String? = null
 )
 
 object Modules {
     val all = listOf(
         ModuleDef("tabs", "Accueil à onglets", "Onglets d'apps sur l'écran d'accueil", true),
-        ModuleDef("float", "Bouton flottant", "Panneau rapide par-dessus toutes les apps", true),
+        ModuleDef(
+            "float", "Bouton flottant", "Panneau rapide par-dessus toutes les apps", true,
+            "Peut être bloqué par certains téléphones (tourne en continu)"
+        ),
         ModuleDef("game", "Mode jeu", "Ne pas déranger, luminosité, rotation", false),
         ModuleDef("clean", "Nettoyage (Shizuku)", "Arrêt des apps en arrière-plan", false),
         ModuleDef("shortcuts", "Raccourcis de réglages", "Lampe, luminosité, rotation, données", false),
