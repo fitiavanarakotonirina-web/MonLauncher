@@ -495,25 +495,3 @@ private fun PanelUi(onClose: () -> Unit) {
         )
     }
 }
-
-            Spacer(Modifier.size(14.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(accent)
-                    .clickable {
-                        val i = Intent(ctx, MainActivity::class.java)
-                            .addFlags(
-                                Intent.FLAG_ACTIVITY_NEW_TASK or
-                                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                                    Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            )
-                            .putExtra("dashboard", true)
-                        ctx.startActivity(i)
-                        onClose()
-                    }
-                    .padding(vertical = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("Ouvrir le tableau de bord", color = Color.White, fontSize = 15.sp)
