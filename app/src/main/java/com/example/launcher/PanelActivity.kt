@@ -1,4 +1,4 @@
-herepackage com.example.launcher
+package com.example.launcher
 
 import android.content.Intent
 import android.os.Bundle
