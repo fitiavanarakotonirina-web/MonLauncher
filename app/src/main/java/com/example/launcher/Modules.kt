@@ -18,9 +18,10 @@ object Modules {
             "float", "Bouton flottant", "Panneau rapide par-dessus toutes les apps", true,
             "Peut être bloqué par certains téléphones (tourne en continu)"
         ),
-        ModuleDef("game", "Mode jeu", "Ne pas déranger, luminosité, rotation", false),
+        ModuleDef("game", "Mode jeu", "Ne pas déranger, luminosité, rotation", true),
+        ModuleDef("shortcuts", "Raccourcis de réglages", "Lampe, luminosité, rotation, données", true),
+        ModuleDef("profiles", "Profils", "Jeu, Travail, Nuit : un appui pour tout régler", true),
         ModuleDef("clean", "Nettoyage (Shizuku)", "Arrêt des apps en arrière-plan", false),
-        ModuleDef("shortcuts", "Raccourcis de réglages", "Lampe, luminosité, rotation, données", false),
         ModuleDef("player", "Lecteur de fichiers", "Audio et vidéo en arrière-plan", false),
         ModuleDef("monitor", "Surveillance", "RAM, stockage, apps gourmandes", false)
     )
