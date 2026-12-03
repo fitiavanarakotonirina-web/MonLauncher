@@ -1,6 +1,5 @@
 package com.example.launcher
 
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -24,15 +23,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,16 +61,6 @@ class PanelActivity : ComponentActivity() {
         super.onResume()
         panelTick.value = panelTick.value + 1
     }
-}
-
-private fun launchables(ctx: Context): List<Pair<String, String>> {
-    val pm = ctx.packageManager
-    val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    return pm.queryIntentActivities(i, 0)
-        .filter { it.activityInfo.packageName != ctx.packageName }
-        .map { Pair(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
-        .distinctBy { it.second }
-        .sortedBy { it.first.lowercase() }
 }
 
 private fun labelOf(pm: PackageManager, pkg: String): String = try {
@@ -149,30 +134,12 @@ private fun PanelUi(onClose: () -> Unit) {
     var torch by remember { mutableStateOf(p.getBoolean("torch_on", false)) }
     var bright by remember { mutableStateOf(Tools.getBrightness(ctx).toFloat()) }
     var rot by remember { mutableStateOf(Tools.autoRotate(ctx)) }
-    var optDnd by remember { mutableStateOf(p.getBoolean("game_dnd", true)) }
-    var optBright by remember { mutableStateOf(p.getBoolean("game_bright", true)) }
-    var optBrightVal by remember { mutableStateOf(p.getInt("game_bright_val", 128).toFloat()) }
-    var optRot by remember { mutableStateOf(p.getBoolean("game_rot", false)) }
-    var games by remember {
-        mutableStateOf(p.getStringSet("game_apps", emptySet<String>())!!.toSet())
-    }
-    var profiles by remember { mutableStateOf(Profiles.load(p)) }
-    var pickGames by remember { mutableStateOf(false) }
-    var nameDialog by remember { mutableStateOf(false) }
-    var nameText by remember { mutableStateOf("") }
+    var vol by remember { mutableStateOf(Tools.getMediaVolume(ctx).toFloat()) }
 
     val canWrite = remember(tick) { Tools.canWriteSettings(ctx) }
-    val dndOk = remember(tick) { Tools.hasDndAccess(ctx) }
     val hasTorch = remember { Tools.hasTorch(ctx) }
-    val apps = remember { launchables(ctx) }
-
-    LaunchedEffect(tick) {
-        Modules.all.forEach { mods[it.id] = Modules.isOn(p, it.id) }
-        gameOn = GameMode.isOn(p)
-        bright = Tools.getBrightness(ctx).toFloat()
-        rot = Tools.autoRotate(ctx)
-        light = p.getBoolean("light", false)
-    }
+    val profiles = remember(tick) { Profiles.load(p) }
+    val games = remember(tick) { p.getStringSet("game_apps", emptySet<String>())!!.toSet() }
 
     val sliderColors = SliderDefaults.colors(
         thumbColor = accent,
@@ -180,10 +147,17 @@ private fun PanelUi(onClose: () -> Unit) {
         inactiveTrackColor = Color(0xFF2B3040)
     )
 
-    fun refreshMods() {
+    fun refresh() {
         Modules.all.forEach { mods[it.id] = Modules.isOn(p, it.id) }
         gameOn = GameMode.isOn(p)
+        light = p.getBoolean("light", false)
+        torch = p.getBoolean("torch_on", false)
+        bright = Tools.getBrightness(ctx).toFloat()
+        rot = Tools.autoRotate(ctx)
+        vol = Tools.getMediaVolume(ctx).toFloat()
     }
+
+    LaunchedEffect(tick) { refresh() }
 
     Box(
         Modifier
@@ -244,7 +218,7 @@ private fun PanelUi(onClose: () -> Unit) {
             // ---------- RACCOURCIS ----------
             if (mods["shortcuts"] == true) {
                 PTitle("Raccourcis")
-                if (hasTorch) {
+                if (hasTorch && p.getBoolean("sc_torch", true)) {
                     PRow("Lampe torche", null, torch, accent) { on ->
                         if (Tools.setTorch(ctx, on)) {
                             torch = on
@@ -255,26 +229,44 @@ private fun PanelUi(onClose: () -> Unit) {
                     }
                 }
                 if (canWrite) {
-                    Text("Luminosité", color = WHITE, fontSize = 15.sp)
-                    Slider(
-                        value = bright,
-                        onValueChange = {
-                            bright = it
-                            Tools.setBrightness(ctx, it.toInt())
-                        },
-                        valueRange = 1f..255f,
-                        colors = sliderColors
-                    )
-                    PRow("Rotation automatique", null, rot, accent) { on ->
-                        rot = on
-                        Tools.setAutoRotate(ctx, on)
+                    if (p.getBoolean("sc_bright", true)) {
+                        Text("Luminosité", color = WHITE, fontSize = 15.sp)
+                        Slider(
+                            value = bright,
+                            onValueChange = {
+                                bright = it
+                                Tools.setBrightness(ctx, it.toInt())
+                            },
+                            valueRange = 1f..255f,
+                            colors = sliderColors
+                        )
                     }
-                } else {
+                    if (p.getBoolean("sc_rot", true)) {
+                        PRow("Rotation automatique", null, rot, accent) { on ->
+                            rot = on
+                            Tools.setAutoRotate(ctx, on)
+                        }
+                    }
+                } else if (p.getBoolean("sc_bright", true) || p.getBoolean("sc_rot", true)) {
                     PBtn("Autoriser la modification des réglages système") {
                         Tools.requestWriteSettings(ctx)
                     }
                 }
-                PBtn("Données mobiles : ouvrir le réglage") { Tools.openMobileData(ctx) }
+                if (p.getBoolean("sc_vol", true)) {
+                    Text("Volume média", color = WHITE, fontSize = 15.sp)
+                    Slider(
+                        value = vol,
+                        onValueChange = {
+                            vol = it
+                            Tools.setMediaVolume(ctx, it.toInt())
+                        },
+                        valueRange = 0f..100f,
+                        colors = sliderColors
+                    )
+                }
+                if (p.getBoolean("sc_data", true)) {
+                    PBtn("Données mobiles : ouvrir le réglage") { Tools.openMobileData(ctx) }
+                }
             }
 
             // ---------- MODE JEU ----------
@@ -284,49 +276,13 @@ private fun PanelUi(onClose: () -> Unit) {
                     if (on) GameMode.enable(ctx) else GameMode.disable(ctx)
                     gameOn = GameMode.isOn(p)
                 }
-                PRow(
-                    "Ne pas déranger",
-                    "Les alarmes restent autorisées",
-                    optDnd,
-                    accent
-                ) { on ->
-                    optDnd = on
-                    p.edit().putBoolean("game_dnd", on).apply()
-                }
-                if (optDnd && !dndOk) {
-                    PBtn("Autoriser l'accès Ne pas déranger") { Tools.requestDndAccess(ctx) }
-                }
-                PRow("Luminosité fixe", null, optBright, accent) { on ->
-                    optBright = on
-                    p.edit().putBoolean("game_bright", on).apply()
-                }
-                if (optBright) {
-                    Slider(
-                        value = optBrightVal,
-                        onValueChange = {
-                            optBrightVal = it
-                            p.edit().putInt("game_bright_val", it.toInt()).apply()
-                        },
-                        valueRange = 1f..255f,
-                        colors = sliderColors
+                if (games.isEmpty()) {
+                    Text(
+                        "Choisis tes jeux dans Tableau de bord › Mode jeu",
+                        color = GREY, fontSize = 12.sp,
+                        modifier = Modifier.padding(vertical = 4.dp)
                     )
-                    if (!canWrite) {
-                        PBtn("Autoriser la modification des réglages système") {
-                            Tools.requestWriteSettings(ctx)
-                        }
-                    }
                 }
-                PRow("Verrouiller la rotation", null, optRot, accent) { on ->
-                    optRot = on
-                    p.edit().putBoolean("game_rot", on).apply()
-                }
-                Text(
-                    "Les options s'appliquent à la prochaine activation du mode.",
-                    color = GREY, fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-
-                PBtn("Choisir mes jeux (${games.size})") { pickGames = true }
                 games.forEach { pkg ->
                     Text(
                         "▶  " + labelOf(ctx.packageManager, pkg),
@@ -351,49 +307,19 @@ private fun PanelUi(onClose: () -> Unit) {
             if (mods["profiles"] == true) {
                 PTitle("Profils")
                 profiles.forEach { pr ->
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            pr.name, color = WHITE, fontSize = 15.sp,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable {
-                                    Profiles.apply(ctx, pr)
-                                    refreshMods()
-                                    Toast.makeText(
-                                        ctx, "Profil « ${pr.name} » appliqué", Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                                .padding(vertical = 12.dp)
-                        )
-                        Text(
-                            "↻", color = GREY, fontSize = 18.sp,
-                            modifier = Modifier
-                                .clickable {
-                                    profiles = profiles.map {
-                                        if (it.id == pr.id) Profiles.snapshot(p, it.id, it.name) else it
-                                    }
-                                    Profiles.save(p, profiles)
-                                    Toast.makeText(ctx, "Profil mis à jour", Toast.LENGTH_SHORT).show()
-                                }
-                                .padding(12.dp)
-                        )
-                        Text(
-                            "✕", color = GREY, fontSize = 16.sp,
-                            modifier = Modifier
-                                .clickable {
-                                    profiles = profiles.filter { it.id != pr.id }
-                                    Profiles.save(p, profiles)
-                                }
-                                .padding(12.dp)
-                        )
-                    }
-                }
-                PBtn("＋ Enregistrer l'état actuel") {
-                    nameText = ""
-                    nameDialog = true
+                    Text(
+                        pr.name, color = WHITE, fontSize = 15.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                Profiles.apply(ctx, pr)
+                                refresh()
+                                Toast.makeText(
+                                    ctx, "Profil « ${pr.name} » appliqué", Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                            .padding(vertical = 12.dp)
+                    )
                 }
             }
 
@@ -427,71 +353,5 @@ private fun PanelUi(onClose: () -> Unit) {
                     .padding(top = 14.dp, bottom = 2.dp)
             )
         }
-    }
-
-    if (pickGames) {
-        AlertDialog(
-            onDismissRequest = { pickGames = false },
-            containerColor = Color(0xFF171B25),
-            title = { Text("Mes jeux", color = WHITE) },
-            text = {
-                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                    apps.forEach { (label, pkg) ->
-                        val has = pkg in games
-                        Text(
-                            (if (has) "✓  " else "     ") + label,
-                            color = if (has) accent else WHITE,
-                            fontSize = 15.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    val n = if (has) games - pkg else games + pkg
-                                    games = n
-                                    p.edit().putStringSet("game_apps", HashSet(n)).apply()
-                                }
-                                .padding(vertical = 10.dp)
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { pickGames = false }) { Text("OK", color = accent) }
-            }
-        )
-    }
-
-    if (nameDialog) {
-        AlertDialog(
-            onDismissRequest = { nameDialog = false },
-            containerColor = Color(0xFF171B25),
-            title = { Text("Nouveau profil", color = WHITE) },
-            text = {
-                TextField(
-                    value = nameText,
-                    onValueChange = { nameText = it },
-                    singleLine = true,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color(0xFF0B0D12),
-                        unfocusedContainerColor = Color(0xFF0B0D12),
-                        focusedTextColor = WHITE,
-                        unfocusedTextColor = WHITE,
-                        cursorColor = accent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent
-                    )
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val n = nameText.trim().ifEmpty { "Profil" }
-                    profiles = profiles + Profiles.snapshot(p, "p" + System.currentTimeMillis(), n)
-                    Profiles.save(p, profiles)
-                    nameDialog = false
-                }) { Text("Enregistrer", color = accent) }
-            },
-            dismissButton = {
-                TextButton(onClick = { nameDialog = false }) { Text("Annuler", color = GREY) }
-            }
-        )
     }
 }
