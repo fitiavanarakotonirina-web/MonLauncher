@@ -223,6 +223,8 @@ class Cfg(private val p: SharedPreferences) {
     fun reloadMods() {
         Modules.all.forEach { mods[it.id] = Modules.isOn(p, it.id) }
         light = p.getBoolean("light", false)
+        dark = p.getBoolean("dark", true)
+        active = p.getInt("activeTab", 0)
     }
 
     fun setMod(id: String, on: Boolean) {
@@ -438,6 +440,7 @@ fun LauncherApp() {
     var apps by remember { mutableStateOf(emptyList<AppEntry>()) }
     var drawer by remember { mutableStateOf(false) }
     var dash by openDashboard
+    var moduleOpen by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var pickQuery by remember { mutableStateOf("") }
     var pickTab by remember { mutableStateOf<String?>(null) }
@@ -665,10 +668,12 @@ fun LauncherApp() {
             }
             FloatService.sync(ctx)
         }
+        if (id == "game" && !on) GameMode.disable(ctx)
     }
 
     fun disableAll() {
         Modules.all.forEach { cfg.setMod(it.id, false) }
+        GameMode.disable(ctx)
         FloatService.sync(ctx)
     }
 
@@ -678,6 +683,8 @@ fun LauncherApp() {
             placeIdx = null
             pickQuery = ""
             IconCache.clear()
+        } else if (moduleOpen != null) {
+            moduleOpen = null
         } else if (dash) {
             dash = false
         } else if (drawer) {
@@ -1049,261 +1056,287 @@ fun LauncherApp() {
 
         // ---------- TABLEAU DE BORD ----------
         if (dash) {
-            val sliderColors = SliderDefaults.colors(
-                thumbColor = accent,
-                activeTrackColor = accent,
-                inactiveTrackColor = surface
-            )
-            LazyColumn(
-                Modifier
-                    .fillMaxSize()
-                    .background(bg)
-                    .systemBarsPadding()
-                    .padding(horizontal = 16.dp)
-            ) {
-                item {
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "Tableau de bord", color = text, fontSize = 26.sp,
-                            fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f)
-                        )
-                        RoundBtn("✕", surface, text) { dash = false }
-                    }
-                }
-                item {
-                    Row(Modifier.padding(top = 12.dp)) {
-                        Pill("Tout désactiver", surface, text) { disableAll() }
-                    }
-                }
-
-                item { SectionTitle("Modules", sub) }
-                items(Modules.all, key = { it.id }) { m ->
-                    val on = cfg.mods[m.id] == true
-                    val blocked = m.id == "float" && cfg.light
-                    val needPerm = m.id == "float" && on && !overlayOk && !blocked
-                    val status = when {
-                        !m.available -> "Bientôt"
-                        blocked -> "Indisponible en mode léger"
-                        needPerm -> "Autorisation requise"
-                        on -> "Actif"
-                        else -> "Désactivé"
-                    }
-                    val statusColor = when {
-                        needPerm -> Color(0xFFFFB066)
-                        on && m.available && !blocked -> accent
-                        else -> sub
-                    }
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 5.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(surface)
-                            .clickable(enabled = needPerm) { openOverlaySettings(ctx) }
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(m.title, color = if (m.available) text else sub, fontSize = 16.sp)
-                            Text(m.desc, color = sub, fontSize = 12.sp)
-                            if (m.warn != null) {
-                                Text(m.warn, color = sub, fontSize = 11.sp)
-                            }
-                            Text(status, color = statusColor, fontSize = 12.sp)
-                        }
-                        Switch(
-                            checked = on && m.available && !blocked,
-                            enabled = m.available && !blocked,
-                            onCheckedChange = { v -> setModule(m.id, v) },
-                            colors = SwitchDefaults.colors(
-                                checkedTrackColor = accent,
-                                checkedThumbColor = Color.White
-                            )
-                        )
-                    }
-                }
-
-                if (cfg.mods["float"] == true && !cfg.light) {
-                    item { SectionTitle("Bouton flottant", sub) }
+            val mo = moduleOpen
+            if (mo != null) {
+                ModulePage(
+                    id = mo,
+                    pal = Pal(bg = bg, surface = surface, text = text, sub = sub, accent = accent),
+                    apps = apps.filter { it.pkg !in cfg.hidden },
+                    tabs = tabs,
+                    tick = tick,
+                    onBack = { moduleOpen = null },
+                    onChanged = { cfg.reloadMods() }
+                )
+            } else {
+                val sliderColors = SliderDefaults.colors(
+                    thumbColor = accent,
+                    activeTrackColor = accent,
+                    inactiveTrackColor = surface
+                )
+                LazyColumn(
+                    Modifier
+                        .fillMaxSize()
+                        .background(bg)
+                        .systemBarsPadding()
+                        .padding(horizontal = 16.dp)
+                ) {
                     item {
-                        Column {
-                            Text("Taille : ${fSize.toInt()} dp", color = text, fontSize = 16.sp)
-                            Slider(
-                                value = fSize,
-                                onValueChange = {
-                                    fSize = it
-                                    p.edit().putFloat("float_size", it).apply()
-                                },
-                                valueRange = 32f..64f,
-                                colors = sliderColors
-                            )
-                        }
-                    }
-                    item {
-                        Column {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
-                                "Opacité : ${(fAlpha * 100).toInt()} %",
-                                color = text, fontSize = 16.sp
+                                "Tableau de bord", color = text, fontSize = 26.sp,
+                                fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f)
                             )
-                            Slider(
-                                value = fAlpha,
-                                onValueChange = {
-                                    fAlpha = it
-                                    p.edit().putFloat("float_alpha", it).apply()
-                                },
-                                valueRange = 0.3f..1f,
-                                colors = sliderColors
+                            RoundBtn("✕", surface, text) { dash = false }
+                        }
+                    }
+                    item {
+                        Row(Modifier.padding(top = 12.dp)) {
+                            Pill("Tout désactiver", surface, text) { disableAll() }
+                        }
+                    }
+
+                    item { SectionTitle("Modules", sub) }
+                    items(Modules.all, key = { it.id }) { m ->
+                        val on = cfg.mods[m.id] == true
+                        val blocked = m.id == "float" && cfg.light
+                        val needPerm = m.id == "float" && on && !overlayOk && !blocked
+                        val hasPage = m.available && m.id in PAGE_MODULES
+                        val summary = if (hasPage && on) moduleSummary(p, m.id) else null
+                        val status = when {
+                            !m.available -> "Bientôt"
+                            blocked -> "Indisponible en mode léger"
+                            needPerm -> "Autorisation requise"
+                            on -> "Actif"
+                            else -> "Désactivé"
+                        }
+                        val statusColor = when {
+                            needPerm -> Color(0xFFFFB066)
+                            on && m.available && !blocked -> accent
+                            else -> sub
+                        }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 5.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(surface)
+                                .clickable(enabled = needPerm || hasPage) {
+                                    if (needPerm) openOverlaySettings(ctx) else moduleOpen = m.id
+                                }
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(m.title, color = if (m.available) text else sub, fontSize = 16.sp)
+                                Text(m.desc, color = sub, fontSize = 12.sp)
+                                if (m.warn != null) {
+                                    Text(m.warn, color = sub, fontSize = 11.sp)
+                                }
+                                Text(
+                                    if (summary != null) "$status · $summary" else status,
+                                    color = statusColor, fontSize = 12.sp
+                                )
+                            }
+                            if (hasPage) {
+                                Text(
+                                    "›", color = sub, fontSize = 24.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                )
+                            }
+                            Switch(
+                                checked = on && m.available && !blocked,
+                                enabled = m.available && !blocked,
+                                onCheckedChange = { v -> setModule(m.id, v) },
+                                colors = SwitchDefaults.colors(
+                                    checkedTrackColor = accent,
+                                    checkedThumbColor = Color.White
+                                )
                             )
                         }
                     }
-                }
 
-                item { SectionTitle("Panneau rapide", sub) }
-                item {
-                    Text(
-                        "Pour ouvrir le panneau depuis n'importe quelle app : tire le panneau de réglages rapides, touche le crayon d'édition, puis glisse la tuile « Mon Launcher » dans la liste active.",
-                        color = sub, fontSize = 13.sp
-                    )
-                }
-
-                item { SectionTitle("Performance", sub) }
-                item {
-                    SwitchRow("Mode léger", cfg.light, { setLight(it) }, text, accent)
-                }
-                item {
-                    Text(
-                        "Coupe le bouton flottant et les images de fond. Recommandé sur les téléphones à faible mémoire.",
-                        color = sub, fontSize = 12.sp
-                    )
-                }
-
-                item { SectionTitle("Tiroir d'applications", sub) }
-                item {
-                    SwitchRow(
-                        "Balayer vers le haut pour l'ouvrir", cfg.swipeUp,
-                        {
-                            cfg.swipeUp = it
-                            cfg.save()
-                        },
-                        text, accent
-                    )
-                }
-                item {
-                    Text(
-                        "Le balayage se fait sur la bande du bas de l'accueil. La flèche ⌃ ouvre toujours le tiroir.",
-                        color = sub, fontSize = 12.sp
-                    )
-                }
-
-                item { SectionTitle("Apparence", sub) }
-                item {
-                    SwitchRow("Thème sombre", cfg.dark, {
-                        cfg.dark = it
-                        cfg.save()
-                    }, text, accent)
-                }
-                item {
-                    SwitchRow("Onglets en bas", cfg.tabsBottom, {
-                        cfg.tabsBottom = it
-                        cfg.save()
-                    }, text, accent)
-                }
-                item {
-                    SwitchRow("Afficher l'horloge", cfg.clock, {
-                        cfg.clock = it
-                        cfg.save()
-                    }, text, accent)
-                }
-                item {
-                    Column {
-                        Text("Taille des icônes : ${cfg.iconDp.toInt()} dp", color = text, fontSize = 16.sp)
-                        Slider(
-                            value = cfg.iconDp,
-                            onValueChange = {
-                                cfg.iconDp = it
-                                cfg.save()
-                            },
-                            valueRange = 40f..72f,
-                            colors = sliderColors
-                        )
-                    }
-                }
-                item {
-                    Column {
-                        Text("Colonnes : ${cfg.cols}", color = text, fontSize = 16.sp)
-                        Slider(
-                            value = cfg.cols.toFloat(),
-                            onValueChange = {
-                                cfg.cols = Math.round(it)
-                                cfg.save()
-                            },
-                            valueRange = 3f..6f,
-                            steps = 2,
-                            colors = sliderColors
-                        )
-                    }
-                }
-                item {
-                    Column {
-                        Text("Couleur d'accent", color = text, fontSize = 16.sp)
-                        Spacer(Modifier.size(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            ACCENT_LIST.forEachIndexed { i, c ->
-                                Box(
-                                    Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(c))
-                                        .then(
-                                            if (i == cfg.accentIdx) Modifier.border(3.dp, text, CircleShape)
-                                            else Modifier
-                                        )
-                                        .clickable {
-                                            cfg.accentIdx = i
-                                            cfg.save()
-                                        }
+                    if (cfg.mods["float"] == true && !cfg.light) {
+                        item { SectionTitle("Bouton flottant", sub) }
+                        item {
+                            Column {
+                                Text("Taille : ${fSize.toInt()} dp", color = text, fontSize = 16.sp)
+                                Slider(
+                                    value = fSize,
+                                    onValueChange = {
+                                        fSize = it
+                                        p.edit().putFloat("float_size", it).apply()
+                                    },
+                                    valueRange = 32f..64f,
+                                    colors = sliderColors
+                                )
+                            }
+                        }
+                        item {
+                            Column {
+                                Text(
+                                    "Opacité : ${(fAlpha * 100).toInt()} %",
+                                    color = text, fontSize = 16.sp
+                                )
+                                Slider(
+                                    value = fAlpha,
+                                    onValueChange = {
+                                        fAlpha = it
+                                        p.edit().putFloat("float_alpha", it).apply()
+                                    },
+                                    valueRange = 0.3f..1f,
+                                    colors = sliderColors
                                 )
                             }
                         }
                     }
-                }
 
-                item { SectionTitle("Applications masquées", sub) }
-                item {
-                    Text(
-                        "Les apps activées sont cachées du tiroir.",
-                        color = sub, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp)
-                    )
-                }
-                items(apps, key = { it.pkg }) { app ->
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AppIcon(app.pkg, 32.dp)
-                        Spacer(Modifier.size(12.dp))
+                    item { SectionTitle("Panneau rapide", sub) }
+                    item {
                         Text(
-                            app.label, color = text, fontSize = 15.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(
-                            checked = app.pkg in cfg.hidden,
-                            onCheckedChange = { on ->
-                                cfg.hidden = if (on) cfg.hidden + app.pkg else cfg.hidden - app.pkg
-                                cfg.save()
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedTrackColor = accent,
-                                checkedThumbColor = Color.White
-                            )
+                            "Pour ouvrir le panneau depuis n'importe quelle app : tire le panneau de réglages rapides, touche le crayon d'édition, puis glisse la tuile « Mon Launcher » dans la liste active.",
+                            color = sub, fontSize = 13.sp
                         )
                     }
+
+                    item { SectionTitle("Performance", sub) }
+                    item {
+                        SwitchRow("Mode léger", cfg.light, { setLight(it) }, text, accent)
+                    }
+                    item {
+                        Text(
+                            "Coupe le bouton flottant et les images de fond. Recommandé sur les téléphones à faible mémoire.",
+                            color = sub, fontSize = 12.sp
+                        )
+                    }
+
+                    item { SectionTitle("Tiroir d'applications", sub) }
+                    item {
+                        SwitchRow(
+                            "Balayer vers le haut pour l'ouvrir", cfg.swipeUp,
+                            {
+                                cfg.swipeUp = it
+                                cfg.save()
+                            },
+                            text, accent
+                        )
+                    }
+                    item {
+                        Text(
+                            "Le balayage se fait sur la bande du bas de l'accueil. La flèche ⌃ ouvre toujours le tiroir.",
+                            color = sub, fontSize = 12.sp
+                        )
+                    }
+
+                    item { SectionTitle("Apparence", sub) }
+                    item {
+                        SwitchRow("Thème sombre", cfg.dark, {
+                            cfg.dark = it
+                            cfg.save()
+                        }, text, accent)
+                    }
+                    item {
+                        SwitchRow("Onglets en bas", cfg.tabsBottom, {
+                            cfg.tabsBottom = it
+                            cfg.save()
+                        }, text, accent)
+                    }
+                    item {
+                        SwitchRow("Afficher l'horloge", cfg.clock, {
+                            cfg.clock = it
+                            cfg.save()
+                        }, text, accent)
+                    }
+                    item {
+                        Column {
+                            Text("Taille des icônes : ${cfg.iconDp.toInt()} dp", color = text, fontSize = 16.sp)
+                            Slider(
+                                value = cfg.iconDp,
+                                onValueChange = {
+                                    cfg.iconDp = it
+                                    cfg.save()
+                                },
+                                valueRange = 40f..72f,
+                                colors = sliderColors
+                            )
+                        }
+                    }
+                    item {
+                        Column {
+                            Text("Colonnes : ${cfg.cols}", color = text, fontSize = 16.sp)
+                            Slider(
+                                value = cfg.cols.toFloat(),
+                                onValueChange = {
+                                    cfg.cols = Math.round(it)
+                                    cfg.save()
+                                },
+                                valueRange = 3f..6f,
+                                steps = 2,
+                                colors = sliderColors
+                            )
+                        }
+                    }
+                    item {
+                        Column {
+                            Text("Couleur d'accent", color = text, fontSize = 16.sp)
+                            Spacer(Modifier.size(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                ACCENT_LIST.forEachIndexed { i, c ->
+                                    Box(
+                                        Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(c))
+                                            .then(
+                                                if (i == cfg.accentIdx) Modifier.border(3.dp, text, CircleShape)
+                                                else Modifier
+                                            )
+                                            .clickable {
+                                                cfg.accentIdx = i
+                                                cfg.save()
+                                            }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    item { SectionTitle("Applications masquées", sub) }
+                    item {
+                        Text(
+                            "Les apps activées sont cachées du tiroir.",
+                            color = sub, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                    }
+                    items(apps, key = { it.pkg }) { app ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AppIcon(app.pkg, 32.dp)
+                            Spacer(Modifier.size(12.dp))
+                            Text(
+                                app.label, color = text, fontSize = 15.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = app.pkg in cfg.hidden,
+                                onCheckedChange = { on ->
+                                    cfg.hidden = if (on) cfg.hidden + app.pkg else cfg.hidden - app.pkg
+                                    cfg.save()
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedTrackColor = accent,
+                                    checkedThumbColor = Color.White
+                                )
+                            )
+                        }
+                    }
+                    item { Spacer(Modifier.size(40.dp)) }
                 }
-                item { Spacer(Modifier.size(40.dp)) }
             }
         }
 
