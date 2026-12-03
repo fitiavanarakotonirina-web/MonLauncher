@@ -29,9 +29,11 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -179,6 +181,29 @@ private fun tabsJson(list: List<HomeTab>): String {
     return arr.toString()
 }
 
+private fun normalized(apps: List<String>, cells: Int): MutableList<String> {
+    val slots = MutableList(cells) { "" }
+    val overflow = ArrayList<String>()
+    apps.forEachIndexed { i, pkg ->
+        if (pkg.isNotEmpty()) {
+            if (i < cells) slots[i] = pkg else overflow.add(pkg)
+        }
+    }
+    val rest = ArrayList<String>()
+    for (pkg in overflow) {
+        val free = slots.indexOf("")
+        if (free >= 0) slots[free] = pkg else rest.add(pkg)
+    }
+    slots.addAll(rest)
+    return slots
+}
+
+private fun trimEnd(l: List<String>): List<String> {
+    var n = l.size
+    while (n > 0 && l[n - 1].isEmpty()) n--
+    return l.subList(0, n).toList()
+}
+
 class Cfg(private val p: SharedPreferences) {
     var dark by mutableStateOf(p.getBoolean("dark", true))
     var iconDp by mutableStateOf(p.getFloat("iconDp", 54f))
@@ -187,6 +212,7 @@ class Cfg(private val p: SharedPreferences) {
     var clock by mutableStateOf(p.getBoolean("clock", true))
     var light by mutableStateOf(p.getBoolean("light", false))
     var tabsBottom by mutableStateOf(p.getBoolean("tabsBottom", true))
+    var swipeUp by mutableStateOf(p.getBoolean("swipeUp", false))
     var active by mutableStateOf(p.getInt("activeTab", 0))
     var tabs by mutableStateOf(loadTabs(p))
     var hidden by mutableStateOf((p.getStringSet("hidden", emptySet<String>()) ?: emptySet<String>()).toSet())
@@ -213,6 +239,7 @@ class Cfg(private val p: SharedPreferences) {
             .putBoolean("clock", clock)
             .putBoolean("light", light)
             .putBoolean("tabsBottom", tabsBottom)
+            .putBoolean("swipeUp", swipeUp)
             .putInt("activeTab", active)
             .putString("tabs_json", tabsJson(tabs))
             .putStringSet("hidden", hidden)
@@ -279,16 +306,20 @@ private fun AppIcon(pkg: String, size: Dp, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun RoundBtn(label: String, bg: Color, color: Color, onClick: () -> Unit) {
+private fun RoundBtn(label: String, bg: Color, color: Color, touch: Dp = 44.dp, onClick: () -> Unit) {
     Box(
-        Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .background(bg)
-            .clickable(onClick = onClick),
+        Modifier.size(touch).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = color, fontSize = 20.sp)
+        Box(
+            Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(bg),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(label, color = color, fontSize = 20.sp)
+        }
     }
 }
 
@@ -410,6 +441,10 @@ fun LauncherApp() {
     var query by remember { mutableStateOf("") }
     var pickQuery by remember { mutableStateOf("") }
     var pickTab by remember { mutableStateOf<String?>(null) }
+    var placeIdx by remember { mutableStateOf<Int?>(null) }
+    var moving by remember { mutableStateOf<String?>(null) }
+    var menuApp by remember { mutableStateOf<String?>(null) }
+    var cellsState by remember { mutableStateOf(24) }
     var menuTab by remember { mutableStateOf<String?>(null) }
     var bgTab by remember { mutableStateOf<String?>(null) }
     var nameTarget by remember { mutableStateOf<String?>(null) }
@@ -516,12 +551,59 @@ fun LauncherApp() {
         IconCache.clear()
     }
 
+    fun selectTab(i: Int) {
+        cfg.active = i
+        cfg.save()
+        moving = null
+    }
+
     fun toggleApp(tabId: String, pkg: String) {
         cfg.tabs = cfg.tabs.map { t ->
-            if (t.id == tabId) {
-                t.copy(apps = if (pkg in t.apps) t.apps - pkg else t.apps + pkg)
-            } else {
+            if (t.id != tabId) {
                 t
+            } else {
+                val l = t.apps.toMutableList()
+                val i = l.indexOf(pkg)
+                if (i >= 0) {
+                    l[i] = ""
+                } else {
+                    val free = l.indexOf("")
+                    if (free >= 0) l[free] = pkg else l.add(pkg)
+                }
+                t.copy(apps = trimEnd(l))
+            }
+        }
+        cfg.save()
+    }
+
+    fun placeApp(tabId: String, pkg: String, target: Int) {
+        val cells = cellsState
+        cfg.tabs = cfg.tabs.map { t ->
+            if (t.id != tabId) {
+                t
+            } else {
+                val l = normalized(t.apps, cells)
+                while (l.size <= target) l.add("")
+                val from = l.indexOf(pkg)
+                val other = l[target]
+                if (from >= 0) l[from] = other
+                l[target] = pkg
+                t.copy(apps = trimEnd(l))
+            }
+        }
+        cfg.save()
+    }
+
+    fun removeApp(tabId: String, pkg: String) {
+        val cells = cellsState
+        cfg.tabs = cfg.tabs.map { t ->
+            if (t.id != tabId) {
+                t
+            } else {
+                val l = normalized(t.apps, cells)
+                val i = l.indexOf(pkg)
+                if (i >= 0) l[i] = ""
+                t.copy(apps = trimEnd(l))
             }
         }
         cfg.save()
@@ -590,15 +672,18 @@ fun LauncherApp() {
         FloatService.sync(ctx)
     }
 
-    BackHandler(enabled = overlayScreen) {
+    BackHandler(enabled = overlayScreen || moving != null) {
         if (pickTab != null) {
             pickTab = null
+            placeIdx = null
             pickQuery = ""
             IconCache.clear()
         } else if (dash) {
             dash = false
-        } else {
+        } else if (drawer) {
             closeDrawer()
+        } else {
+            moving = null
         }
     }
 
@@ -620,8 +705,6 @@ fun LauncherApp() {
             val time = now.format(DateTimeFormatter.ofPattern("HH:mm"))
             val date = now.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault()))
                 .replaceFirstChar { it.uppercase() }
-            val tabApps =
-                if (apps.isEmpty()) tab.apps else tab.apps.filter { pkg -> apps.any { it.pkg == pkg } }
             val tabsTop = tabsOn && !cfg.tabsBottom
             val tabsBottomOn = tabsOn && cfg.tabsBottom
 
@@ -632,7 +715,7 @@ fun LauncherApp() {
                     .padding(horizontal = 16.dp)
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (cfg.clock) {
@@ -643,7 +726,9 @@ fun LauncherApp() {
                     } else {
                         Spacer(Modifier.weight(1f))
                     }
-                    RoundBtn("⚙", onHome.copy(alpha = 0.08f), onHome.copy(alpha = 0.7f)) { dash = true }
+                    RoundBtn("⚙", onHome.copy(alpha = 0.08f), onHome.copy(alpha = 0.7f), touch = 60.dp) {
+                        dash = true
+                    }
                 }
 
                 if (tabsTop) {
@@ -653,10 +738,7 @@ fun LauncherApp() {
                         activeIdx = activeIdx,
                         onHome = onHome,
                         accent = accent,
-                        onSelect = {
-                            cfg.active = it
-                            cfg.save()
-                        },
+                        onSelect = { selectTab(it) },
                         onMenu = { menuTab = it },
                         onAdd = {
                             nameText = ""
@@ -673,44 +755,98 @@ fun LauncherApp() {
 
                 Box(Modifier.weight(1f)) {
                     if (tabsOn) {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(cfg.cols),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(tabApps, key = { it }) { pkg ->
-                                Box(
-                                    Modifier.padding(vertical = 10.dp).fillMaxWidth(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    AppIcon(
-                                        pkg, cfg.iconDp.dp,
-                                        Modifier.combinedClickable(
-                                            onClick = { openApp(ctx, pkg) },
-                                            onLongClick = {
-                                                val name = apps.find { it.pkg == pkg }?.label ?: pkg
-                                                Toast.makeText(ctx, name, Toast.LENGTH_SHORT).show()
-                                            }
-                                        )
-                                    )
-                                }
+                        Column(Modifier.fillMaxSize()) {
+                            val mv = moving
+                            if (mv != null) {
+                                val mvName = apps.find { it.pkg == mv }?.label ?: mv
+                                Text(
+                                    "Touche la case de destination pour « $mvName »   ✕",
+                                    color = accent,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { moving = null }
+                                        .padding(vertical = 8.dp),
+                                    textAlign = TextAlign.Center
+                                )
                             }
-                            item {
-                                Box(
-                                    Modifier.padding(vertical = 10.dp).fillMaxWidth(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(
-                                        Modifier
-                                            .size(cfg.iconDp.dp)
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(onHome.copy(alpha = 0.08f))
-                                            .clickable {
-                                                pickQuery = ""
-                                                pickTab = tab.id
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text("＋", color = onHome.copy(alpha = 0.6f), fontSize = 22.sp)
+
+                            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                                val cellH = cfg.iconDp.dp + 24.dp
+                                val rows = (maxHeight / cellH).toInt().coerceAtLeast(1)
+                                val cols = cfg.cols
+                                val cells = rows * cols
+                                SideEffect { cellsState = cells }
+                                val slots = normalized(tab.apps, cells).take(cells)
+
+                                Column(Modifier.fillMaxSize()) {
+                                    for (r in 0 until rows) {
+                                        Row(Modifier.fillMaxWidth().height(cellH)) {
+                                            for (c in 0 until cols) {
+                                                val idx = r * cols + c
+                                                val pkg = slots[idx]
+                                                val installed = pkg.isNotEmpty() &&
+                                                    (apps.isEmpty() || apps.any { it.pkg == pkg })
+                                                val isMoving = moving != null && pkg == moving
+                                                Box(
+                                                    Modifier
+                                                        .weight(1f)
+                                                        .fillMaxHeight()
+                                                        .combinedClickable(
+                                                            onClick = {
+                                                                val m = moving
+                                                                if (m != null) {
+                                                                    placeApp(tab.id, m, idx)
+                                                                    moving = null
+                                                                } else if (installed) {
+                                                                    openApp(ctx, pkg)
+                                                                }
+                                                            },
+                                                            onLongClick = {
+                                                                if (moving == null) {
+                                                                    if (installed) {
+                                                                        menuApp = pkg
+                                                                    } else {
+                                                                        placeIdx = idx
+                                                                        pickQuery = ""
+                                                                        pickTab = tab.id
+                                                                    }
+                                                                }
+                                                            }
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    if (installed) {
+                                                        Box(
+                                                            Modifier
+                                                                .size(cfg.iconDp.dp + 8.dp)
+                                                                .then(
+                                                                    if (isMoving) {
+                                                                        Modifier.border(
+                                                                            2.dp, accent, RoundedCornerShape(16.dp)
+                                                                        )
+                                                                    } else {
+                                                                        Modifier
+                                                                    }
+                                                                ),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            AppIcon(pkg, cfg.iconDp.dp)
+                                                        }
+                                                    } else if (moving != null) {
+                                                        Box(
+                                                            Modifier
+                                                                .size(cfg.iconDp.dp)
+                                                                .border(
+                                                                    1.dp,
+                                                                    onHome.copy(alpha = 0.25f),
+                                                                    RoundedCornerShape(16.dp)
+                                                                )
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -727,13 +863,19 @@ fun LauncherApp() {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .pointerInput(Unit) {
-                            detectVerticalDragGestures(
-                                onDragStart = { drag = 0f },
-                                onDragEnd = { if (drag < -60f) drawer = true },
-                                onVerticalDrag = { _, dy -> drag += dy }
-                            )
-                        }
+                        .then(
+                            if (cfg.swipeUp) {
+                                Modifier.pointerInput(Unit) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = { drag = 0f },
+                                        onDragEnd = { if (drag < -60f) drawer = true },
+                                        onVerticalDrag = { _, dy -> drag += dy }
+                                    )
+                                }
+                            } else {
+                                Modifier
+                            }
+                        )
                         .padding(bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -743,10 +885,7 @@ fun LauncherApp() {
                             activeIdx = activeIdx,
                             onHome = onHome,
                             accent = accent,
-                            onSelect = {
-                                cfg.active = it
-                                cfg.save()
-                            },
+                            onSelect = { selectTab(it) },
                             onMenu = { menuTab = it },
                             onAdd = {
                                 nameText = ""
@@ -757,14 +896,14 @@ fun LauncherApp() {
                     } else {
                         Spacer(Modifier.weight(1f))
                     }
-                    Text(
-                        "⌃",
-                        color = onHome.copy(alpha = 0.6f),
-                        fontSize = 22.sp,
-                        modifier = Modifier
-                            .clickable { drawer = true }
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                    )
+                    Box(
+                        Modifier
+                            .size(width = 72.dp, height = 56.dp)
+                            .clickable { drawer = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("⌃", color = onHome.copy(alpha = 0.6f), fontSize = 22.sp)
+                    }
                 }
             }
         }
@@ -825,7 +964,7 @@ fun LauncherApp() {
             }
         }
 
-        // ---------- CHOIX DES APPS D'UN ONGLET ----------
+        // ---------- CHOIX DES APPS ----------
         val pt = tabs.find { it.id == pickTab }
         if (pt != null) {
             val filtered = apps.filter {
@@ -843,11 +982,13 @@ fun LauncherApp() {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "Apps de « ${pt.name} »", color = text, fontSize = 20.sp,
+                        if (placeIdx != null) "Choisir l'app" else "Apps de « ${pt.name} »",
+                        color = text, fontSize = 20.sp,
                         fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f)
                     )
-                    Pill("OK", accent, Color.White) {
+                    Pill(if (placeIdx != null) "Annuler" else "OK", accent, Color.White) {
                         pickTab = null
+                        placeIdx = null
                         pickQuery = ""
                         IconCache.clear()
                     }
@@ -868,7 +1009,18 @@ fun LauncherApp() {
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clickable { toggleApp(pt.id, app.pkg) }
+                                .clickable {
+                                    val pi = placeIdx
+                                    if (pi != null) {
+                                        placeApp(pt.id, app.pkg, pi)
+                                        placeIdx = null
+                                        pickTab = null
+                                        pickQuery = ""
+                                        IconCache.clear()
+                                    } else {
+                                        toggleApp(pt.id, app.pkg)
+                                    }
+                                }
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -879,14 +1031,16 @@ fun LauncherApp() {
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            Switch(
-                                checked = app.pkg in pt.apps,
-                                onCheckedChange = { toggleApp(pt.id, app.pkg) },
-                                colors = SwitchDefaults.colors(
-                                    checkedTrackColor = accent,
-                                    checkedThumbColor = Color.White
+                            if (placeIdx == null) {
+                                Switch(
+                                    checked = app.pkg in pt.apps,
+                                    onCheckedChange = { toggleApp(pt.id, app.pkg) },
+                                    colors = SwitchDefaults.colors(
+                                        checkedTrackColor = accent,
+                                        checkedThumbColor = Color.White
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }
@@ -1026,6 +1180,24 @@ fun LauncherApp() {
                     )
                 }
 
+                item { SectionTitle("Tiroir d'applications", sub) }
+                item {
+                    SwitchRow(
+                        "Balayer vers le haut pour l'ouvrir", cfg.swipeUp,
+                        {
+                            cfg.swipeUp = it
+                            cfg.save()
+                        },
+                        text, accent
+                    )
+                }
+                item {
+                    Text(
+                        "Le balayage se fait sur la bande du bas de l'accueil. La flèche ⌃ ouvre toujours le tiroir.",
+                        color = sub, fontSize = 12.sp
+                    )
+                }
+
                 item { SectionTitle("Apparence", sub) }
                 item {
                     SwitchRow("Thème sombre", cfg.dark, {
@@ -1135,6 +1307,32 @@ fun LauncherApp() {
             }
         }
 
+        // ---------- MENU D'UNE APP ----------
+        val ma = menuApp
+        if (ma != null) {
+            val lbl = apps.find { it.pkg == ma }?.label ?: ma
+            AlertDialog(
+                onDismissRequest = { menuApp = null },
+                containerColor = surface,
+                title = { Text(lbl, color = text) },
+                text = {
+                    Column {
+                        MenuItem("Déplacer", text) {
+                            moving = ma
+                            menuApp = null
+                        }
+                        MenuItem("Retirer de cet onglet", Color(0xFFFF6B6B)) {
+                            removeApp(tab.id, ma)
+                            menuApp = null
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { menuApp = null }) { Text("Fermer", color = accent) }
+                }
+            )
+        }
+
         // ---------- MENU D'UN ONGLET ----------
         val mt = tabs.find { it.id == menuTab }
         if (mt != null) {
@@ -1152,6 +1350,7 @@ fun LauncherApp() {
                         }
                         MenuItem("Choisir les apps", text) {
                             pickQuery = ""
+                            placeIdx = null
                             pickTab = mt.id
                             menuTab = null
                         }
@@ -1261,7 +1460,7 @@ fun LauncherApp() {
             )
         }
 
-        // ---------- AJOUTER UNE APP A UN ONGLET ----------
+        // ---------- AJOUTER UNE APP A UN ONGLET (depuis le tiroir) ----------
         addTo?.let { app ->
             AlertDialog(
                 onDismissRequest = { addTo = null },
