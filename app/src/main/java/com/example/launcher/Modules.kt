@@ -14,6 +14,7 @@ data class ModuleDef(
 object Modules {
     val all = listOf(
         ModuleDef("tabs", "Accueil à onglets", "Onglets d'apps sur l'écran d'accueil", true),
+        ModuleDef("agenda", "Agenda", "Tâches et événements dans un onglet", true),
         ModuleDef(
             "float", "Bouton flottant", "Panneau rapide par-dessus toutes les apps", true,
             "Peut être bloqué par certains téléphones (tourne en continu)"
@@ -22,12 +23,11 @@ object Modules {
         ModuleDef("shortcuts", "Raccourcis de réglages", "Lampe, luminosité, rotation, données", true),
         ModuleDef("profiles", "Profils", "Jeu, Travail, Nuit : un appui pour tout régler", true),
         ModuleDef("clean", "Nettoyage (Shizuku)", "Arrêt des apps en arrière-plan", false),
-        ModuleDef("player", "Lecteur de fichiers", "Audio et vidéo en arrière-plan", false),
         ModuleDef("monitor", "Surveillance", "RAM, stockage, apps gourmandes", false)
     )
 
     fun isOn(p: SharedPreferences, id: String): Boolean =
-        p.getBoolean("mod_$id", id == "tabs")
+        p.getBoolean("mod_$id", id == "tabs" || id == "agenda")
 
     fun set(p: SharedPreferences, id: String, on: Boolean) {
         p.edit().putBoolean("mod_$id", on).apply()
